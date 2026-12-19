@@ -167,7 +167,6 @@ func FormatTaskLineWithWidth(t *model.Task, showLineNumber bool, maxWidth int) s
 	}
 
 	var linePrefix string
-	indentLen := 0
 
 	if showLineNumber && t.LineNumber > 0 {
 		fileIndicator := "t:"
@@ -176,20 +175,17 @@ func FormatTaskLineWithWidth(t *model.Task, showLineNumber bool, maxWidth int) s
 		}
 		rawPrefix := fmt.Sprintf("#%s%d", fileIndicator, t.LineNumber)
 		linePrefix = fmt.Sprintf("%s%-6s%s ", colorGray, rawPrefix, colorReset)
-		indentLen += 7
 	}
 
 	coloredBox := fmt.Sprintf("%s%s%s ", statusColor, box, colorReset)
-	indentLen += 4
 
 	timeStr := "      "
 	if !t.CreatedAt.IsZero() {
 		timeStr = fmt.Sprintf("%s%s%s ", colorDim, t.CreatedAt.Format("15:04"), colorReset)
 	}
-	indentLen += 6
 
 	firstPrefix := linePrefix + coloredBox + timeStr
-	hangingIndent := strings.Repeat(" ", indentLen)
+	hangingIndent := strings.Repeat(" ", VisibleWidth(firstPrefix))
 
 	var doneToken string
 	if t.CompletedAt != nil {
@@ -231,25 +227,21 @@ func FormatEntryLine(e *model.Entry, showLineNumber bool) string {
 // FormatEntryLineWithWidth formats a journal entry wrapped to the specified maximum column width.
 func FormatEntryLineWithWidth(e *model.Entry, showLineNumber bool, maxWidth int) string {
 	var linePrefix string
-	indentLen := 0
 
 	if showLineNumber && e.LineNumber > 0 {
 		rawPrefix := fmt.Sprintf("#j:%d", e.LineNumber)
 		linePrefix = fmt.Sprintf("%s%-6s%s ", colorGray, rawPrefix, colorReset)
-		indentLen += 7
 	}
 
 	bulletStr := fmt.Sprintf("%s•%s ", colorCyan, colorReset)
-	indentLen += 2
 
 	timeStr := "      "
 	if !e.Timestamp.IsZero() {
 		timeStr = fmt.Sprintf("%s%s%s ", colorDim, e.Timestamp.Format("15:04"), colorReset)
 	}
-	indentLen += 6
 
 	firstPrefix := linePrefix + bulletStr + timeStr
-	hangingIndent := strings.Repeat(" ", indentLen)
+	hangingIndent := strings.Repeat(" ", VisibleWidth(firstPrefix))
 
 	var tagTokens []string
 	for _, tag := range e.Tags {
