@@ -65,37 +65,55 @@ var exportCmd = &cobra.Command{
 
 		if format == "csv" {
 			w := csv.NewWriter(os.Stdout)
-			defer w.Flush()
 
 			// Write tasks
-			_ = w.Write([]string{"TYPE", "STATUS", "CREATED_AT", "COMPLETED_AT", "TEXT", "TAGS"})
+			if err := w.Write([]string{"TYPE", "STATUS", "CREATED_AT", "COMPLETED_AT", "TEXT", "TAGS"}); err != nil {
+				return err
+			}
 			for _, t := range tasks {
+				created := ""
+				if !t.CreatedAt.IsZero() {
+					created = t.CreatedAt.Format("2006-01-02 15:04")
+				}
 				completed := ""
-				if t.CompletedAt != nil {
+				if t.CompletedAt != nil && !t.CompletedAt.IsZero() {
 					completed = t.CompletedAt.Format("2006-01-02 15:04")
 				}
-				_ = w.Write([]string{
+				if err := w.Write([]string{
 					"task",
 					string(t.Status),
-					t.CreatedAt.Format("2006-01-02 15:04"),
+					created,
 					completed,
 					t.Text,
 					strings.Join(t.Tags, " "),
-				})
+				}); err != nil {
+					return err
+				}
 			}
 
 			// Write journal entries
 			for _, e := range entries {
-				_ = w.Write([]string{
+				ts := ""
+				if !e.Timestamp.IsZero() {
+					ts = e.Timestamp.Format("2006-01-02 15:04")
+				}
+				if err := w.Write([]string{
 					"journal",
 					"",
-					e.Timestamp.Format("2006-01-02 15:04"),
+					ts,
 					"",
 					e.Text,
 					strings.Join(e.Tags, " "),
-				})
+				}); err != nil {
+					return err
+				}
 			}
-			return nil
+			w.Flush()
+			return w.Error()
+		}
+
+		if format != "json" {
+			return fmt.Errorf("unsupported export format %q (supported: json, csv)", format)
 		}
 
 		type exportPayload struct {
