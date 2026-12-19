@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
 	"worklog/internal/config"
 	"worklog/internal/model"
@@ -32,8 +31,7 @@ var openCmd = &cobra.Command{
 		}
 
 		editor := cfg.GetEditor()
-		editorParts := strings.Fields(editor)
-		editorCmd := exec.Command(editorParts[0], append(editorParts[1:], filePath)...)
+		editorCmd := editorCommand(editor, filePath)
 		editorCmd.Stdin = os.Stdin
 		editorCmd.Stdout = os.Stdout
 		editorCmd.Stderr = os.Stderr
@@ -148,8 +146,7 @@ Examples:
 				return err
 			}
 			editor := cfg.GetEditor()
-			editorParts := strings.Fields(editor)
-			editorCmd := exec.Command(editorParts[0], append(editorParts[1:], cfg.ConfigPath)...)
+			editorCmd := editorCommand(editor, cfg.ConfigPath)
 			editorCmd.Stdin = os.Stdin
 			editorCmd.Stdout = os.Stdout
 			editorCmd.Stderr = os.Stderr

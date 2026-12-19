@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"fmt"
 	"os"
-	"os/exec"
 	"regexp"
 	"strings"
 	"time"
@@ -112,8 +111,7 @@ var noteCmd = &cobra.Command{
 		}
 		tempFile.Close()
 
-		editorParts := strings.Fields(editor)
-		editorCmd := exec.Command(editorParts[0], append(editorParts[1:], tempPath)...)
+		editorCmd := editorCommand(editor, tempPath)
 		editorCmd.Stdin = os.Stdin
 		editorCmd.Stdout = os.Stdout
 		editorCmd.Stderr = os.Stderr
