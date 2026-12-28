@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"fmt"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"worklog/internal/model"
@@ -390,8 +389,7 @@ func editInEditor(initialContent string) (string, error) {
 	}
 	tempFile.Close()
 
-	editorParts := strings.Fields(editor)
-	editorCmd := exec.Command(editorParts[0], append(editorParts[1:], tempPath)...)
+	editorCmd := editorCommand(editor, tempPath)
 	editorCmd.Stdin = os.Stdin
 	editorCmd.Stdout = os.Stdout
 	editorCmd.Stderr = os.Stderr
