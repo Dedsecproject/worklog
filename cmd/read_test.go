@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 	"worklog/internal/config"
@@ -59,6 +60,33 @@ func setupTestVault(t *testing.T) string {
 
 	_ = todayStr
 	return tempDir
+}
+
+func TestWeekTasksByDate(t *testing.T) {
+	start := time.Date(2026, 3, 30, 9, 0, 0, 0, time.UTC)
+	old := start.AddDate(0, 0, -1)
+	today := start.AddDate(0, 0, 6)
+	doing := &model.Task{Status: model.StatusDoing, CreatedAt: old}
+	undated := &model.Task{Status: model.StatusDoing}
+	done := &model.Task{Status: model.StatusDone, CreatedAt: old, CompletedAt: &start}
+	undatedDone := &model.Task{Status: model.StatusDone, CompletedAt: &today}
+	recent := &model.Task{Status: model.StatusDone, CreatedAt: start, CompletedAt: &today}
+	active := &model.Task{Status: model.StatusDoing, CreatedAt: start}
+	tasks := []*model.Task{
+		doing, undated, done, undatedDone, recent, active,
+		{Status: model.StatusTodo, CreatedAt: old},
+		{Status: model.StatusDone, CreatedAt: old, CompletedAt: &old},
+		{Status: model.StatusTodo, CreatedAt: today.AddDate(0, 0, 1)},
+	}
+
+	got := weekTasksByDate(tasks, "2026-03-30", "2026-04-05")
+	want := map[string][]*model.Task{
+		"2026-03-30": {done, recent, active},
+		"2026-04-05": {doing, undated, undatedDone},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("week tasks = %v, want %v", got, want)
+	}
 }
 
 func TestReadTagFiltering(t *testing.T) {
