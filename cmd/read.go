@@ -137,6 +137,28 @@ var dayCmd = &cobra.Command{
 	},
 }
 
+func weekTasksByDate(tasks []*model.Task, start, today string) map[string][]*model.Task {
+	byDate := make(map[string][]*model.Task)
+	for _, t := range tasks {
+		d := t.CreatedAt.Format(model.DateFormat)
+		// Keep the creation day when visible, so a task appears only once.
+		if t.CreatedAt.IsZero() || d < start {
+			switch {
+			case t.Status == model.StatusDoing:
+				d = today
+			case t.CompletedAt != nil:
+				d = t.CompletedAt.Format(model.DateFormat)
+			default:
+				continue
+			}
+		}
+		if d >= start && d <= today {
+			byDate[d] = append(byDate[d], t)
+		}
+	}
+	return byDate
+}
+
 var weekCmd = &cobra.Command{
 	Use:     "week [n]",
 	Short:   "Show last n days (default: 7)",
@@ -165,10 +187,7 @@ var weekCmd = &cobra.Command{
 		}
 
 		tasks, err := storage.ScanAllTasks(cfg.TasksFilePath(), cfg.JournalFilePath(), func(t *model.Task) bool {
-			if !model.MatchesTag(t.Tags, weekTag) {
-				return false
-			}
-			return (!t.CreatedAt.IsZero() && t.CreatedAt.Format("2006-01-02") >= startStr) || t.Status == model.StatusDoing
+			return model.MatchesTag(t.Tags, weekTag)
 		})
 		if err != nil {
 			return err
@@ -180,11 +199,7 @@ var weekCmd = &cobra.Command{
 			entriesByDate[d] = append(entriesByDate[d], e)
 		}
 
-		tasksByDate := make(map[string][]*model.Task)
-		for _, t := range tasks {
-			d := t.CreatedAt.Format("2006-01-02")
-			tasksByDate[d] = append(tasksByDate[d], t)
-		}
+		tasksByDate := weekTasksByDate(tasks, startStr, now.Format(model.DateFormat))
 
 		var dayOutputs []DayOutput
 		for i := days - 1; i >= 0; i-- {
