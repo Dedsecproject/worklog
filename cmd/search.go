@@ -223,13 +223,24 @@ var statsCmd = &cobra.Command{
 		doneCount := 0
 
 		activeDays := make(map[string]bool)
+		counts := make(map[string]int)
 
 		for _, e := range entries {
-			activeDays[e.Timestamp.Format("2006-01-02")] = true
+			if !e.Timestamp.IsZero() {
+				activeDays[e.Timestamp.Format("2006-01-02")] = true
+			}
+			for _, tag := range e.Tags {
+				counts[tag]++
+			}
 		}
 
 		for _, t := range tasks {
-			activeDays[t.CreatedAt.Format("2006-01-02")] = true
+			if !t.CreatedAt.IsZero() {
+				activeDays[t.CreatedAt.Format("2006-01-02")] = true
+			}
+			for _, tag := range t.Tags {
+				counts[tag]++
+			}
 			switch t.Status {
 			case model.StatusTodo:
 				todoCount++
@@ -246,7 +257,11 @@ var statsCmd = &cobra.Command{
 			completionRate = (float64(doneCount) / float64(totalTasks)) * 100
 		}
 
-		tags, counts, _ := storage.CollectTags(cfg.TasksFilePath(), cfg.JournalFilePath())
+		tags := make([]string, 0, len(counts))
+		for tag := range counts {
+			tags = append(tags, tag)
+		}
+		sort.Strings(tags)
 
 		type tagPair struct {
 			tag   string
