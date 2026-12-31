@@ -25,8 +25,17 @@ func ScanTasks(filePath string, filter TaskFilter) ([]*model.Task, error) {
 	}
 	defer file.Close()
 
-	var allTasks []*model.Task
+	var tasks []*model.Task
 	var lastTask *model.Task
+	flush := func() {
+		if lastTask == nil {
+			return
+		}
+		if filter == nil || filter(lastTask) {
+			tasks = append(tasks, lastTask)
+		}
+		lastTask = nil
+	}
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 64*1024), 2*1024*1024)
 	lineNumber := 0
@@ -36,31 +45,28 @@ func ScanTasks(filePath string, filter TaskFilter) ([]*model.Task, error) {
 		line := scanner.Text()
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "<!--") || strings.HasSuffix(trimmed, "-->") {
+			flush()
 			continue
 		}
 
 		task, err := model.ParseTask(line, lineNumber)
 		if err == nil {
+			flush()
 			task.FilePath = filePath
 			lastTask = task
-			allTasks = append(allTasks, task)
 		} else if lastTask != nil && (strings.HasPrefix(line, "  ") || strings.HasPrefix(line, "\t")) {
 			// Continuation line belonging to the previous task
 			lastTask.Text += "\n" + strings.TrimSpace(line)
 			lastTask.RawLine += "\n" + line
+		} else {
+			flush()
 		}
 	}
 
 	if err := scanner.Err(); err != nil {
 		return nil, err
 	}
-
-	var tasks []*model.Task
-	for _, task := range allTasks {
-		if filter == nil || filter(task) {
-			tasks = append(tasks, task)
-		}
-	}
+	flush()
 
 	return tasks, nil
 }
@@ -93,8 +99,17 @@ func ScanEntries(filePath string, filter EntryFilter) ([]*model.Entry, error) {
 	}
 	defer file.Close()
 
-	var allEntries []*model.Entry
+	var entries []*model.Entry
 	var lastEntry *model.Entry
+	flush := func() {
+		if lastEntry == nil {
+			return
+		}
+		if filter == nil || filter(lastEntry) {
+			entries = append(entries, lastEntry)
+		}
+		lastEntry = nil
+	}
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 64*1024), 2*1024*1024)
 	lineNumber := 0
@@ -104,31 +119,33 @@ func ScanEntries(filePath string, filter EntryFilter) ([]*model.Entry, error) {
 		line := scanner.Text()
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "<!--") || strings.HasSuffix(trimmed, "-->") {
+			flush()
+			continue
+		}
+		// Checkbox lines belong to the task scanners, never to journal entries.
+		if _, err := model.ParseTask(line, lineNumber); err == nil {
+			flush()
 			continue
 		}
 
 		entry, err := model.ParseEntry(line, lineNumber)
 		if err == nil {
+			flush()
 			entry.FilePath = filePath
 			lastEntry = entry
-			allEntries = append(allEntries, entry)
 		} else if lastEntry != nil && (strings.HasPrefix(line, "  ") || strings.HasPrefix(line, "\t")) {
 			// Continuation line belonging to the previous journal entry
 			lastEntry.Text += "\n" + strings.TrimSpace(line)
 			lastEntry.RawLine += "\n" + line
+		} else {
+			flush()
 		}
 	}
 
 	if err := scanner.Err(); err != nil {
 		return nil, err
 	}
-
-	var entries []*model.Entry
-	for _, entry := range allEntries {
-		if filter == nil || filter(entry) {
-			entries = append(entries, entry)
-		}
-	}
+	flush()
 
 	return entries, nil
 }

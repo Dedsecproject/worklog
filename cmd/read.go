@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -56,11 +57,49 @@ func parseDateInput(input string) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("invalid date format %q; use YYYY-MM-DD or MM/DD", input)
 }
 
+func archiveFilePaths() []string {
+	files, err := filepath.Glob(filepath.Join(cfg.ArchiveDirPath(), "*.md"))
+	if err != nil {
+		return nil
+	}
+	return files
+}
+
+func scanEntriesWithArchives(filter storage.EntryFilter) ([]*model.Entry, error) {
+	entries, err := storage.ScanEntries(cfg.JournalFilePath(), filter)
+	if err != nil {
+		return nil, err
+	}
+	for _, file := range archiveFilePaths() {
+		archived, err := storage.ScanEntries(file, filter)
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, archived...)
+	}
+	return entries, nil
+}
+
+func scanAllTasksWithArchives(filter storage.TaskFilter) ([]*model.Task, error) {
+	tasks, err := storage.ScanAllTasks(cfg.TasksFilePath(), cfg.JournalFilePath(), filter)
+	if err != nil {
+		return nil, err
+	}
+	for _, file := range archiveFilePaths() {
+		archived, err := storage.ScanTasks(file, filter)
+		if err != nil {
+			return nil, err
+		}
+		tasks = append(tasks, archived...)
+	}
+	return tasks, nil
+}
+
 func showDate(targetDate time.Time, tagFilter string, asJSON bool) error {
 	targetDateStr := targetDate.Format("2006-01-02")
 	isToday := targetDateStr == time.Now().Format("2006-01-02")
 
-	entries, err := storage.ScanEntries(cfg.JournalFilePath(), func(e *model.Entry) bool {
+	entries, err := scanEntriesWithArchives(func(e *model.Entry) bool {
 		if e.Timestamp.Format("2006-01-02") != targetDateStr {
 			return false
 		}
@@ -70,7 +109,7 @@ func showDate(targetDate time.Time, tagFilter string, asJSON bool) error {
 		return fmt.Errorf("failed reading journal: %w", err)
 	}
 
-	tasks, err := storage.ScanAllTasks(cfg.TasksFilePath(), cfg.JournalFilePath(), func(t *model.Task) bool {
+	tasks, err := scanAllTasksWithArchives(func(t *model.Task) bool {
 		if !model.MatchesTag(t.Tags, tagFilter) {
 			return false
 		}
@@ -153,8 +192,9 @@ var weekCmd = &cobra.Command{
 		now := time.Now()
 		startDate := now.AddDate(0, 0, -(days - 1))
 		startStr := startDate.Format("2006-01-02")
+		todayStr := now.Format("2006-01-02")
 
-		entries, err := storage.ScanEntries(cfg.JournalFilePath(), func(e *model.Entry) bool {
+		entries, err := scanEntriesWithArchives(func(e *model.Entry) bool {
 			if e.Timestamp.Format("2006-01-02") < startStr {
 				return false
 			}
@@ -164,11 +204,17 @@ var weekCmd = &cobra.Command{
 			return err
 		}
 
-		tasks, err := storage.ScanAllTasks(cfg.TasksFilePath(), cfg.JournalFilePath(), func(t *model.Task) bool {
+		tasks, err := scanAllTasksWithArchives(func(t *model.Task) bool {
 			if !model.MatchesTag(t.Tags, weekTag) {
 				return false
 			}
-			return (!t.CreatedAt.IsZero() && t.CreatedAt.Format("2006-01-02") >= startStr) || t.Status == model.StatusDoing
+			if !t.CreatedAt.IsZero() && t.CreatedAt.Format("2006-01-02") >= startStr {
+				return true
+			}
+			if t.CompletedAt != nil && !t.CompletedAt.IsZero() && t.CompletedAt.Format("2006-01-02") >= startStr {
+				return true
+			}
+			return t.Status == model.StatusDoing
 		})
 		if err != nil {
 			return err
@@ -182,7 +228,21 @@ var weekCmd = &cobra.Command{
 
 		tasksByDate := make(map[string][]*model.Task)
 		for _, t := range tasks {
-			d := t.CreatedAt.Format("2006-01-02")
+			d := ""
+			if !t.CreatedAt.IsZero() {
+				d = t.CreatedAt.Format("2006-01-02")
+			}
+			if d < startStr {
+				if t.CompletedAt != nil && !t.CompletedAt.IsZero() {
+					cd := t.CompletedAt.Format("2006-01-02")
+					if cd >= startStr {
+						d = cd
+					}
+				}
+				if d < startStr {
+					d = todayStr
+				}
+			}
 			tasksByDate[d] = append(tasksByDate[d], t)
 		}
 
@@ -230,7 +290,7 @@ var monthCmd = &cobra.Command{
 			monthPrefix = args[0]
 		}
 
-		entries, err := storage.ScanEntries(cfg.JournalFilePath(), func(e *model.Entry) bool {
+		entries, err := scanEntriesWithArchives(func(e *model.Entry) bool {
 			if !strings.HasPrefix(e.Timestamp.Format("2006-01-02"), monthPrefix) {
 				return false
 			}
@@ -240,7 +300,7 @@ var monthCmd = &cobra.Command{
 			return err
 		}
 
-		tasks, err := storage.ScanAllTasks(cfg.TasksFilePath(), cfg.JournalFilePath(), func(t *model.Task) bool {
+		tasks, err := scanAllTasksWithArchives(func(t *model.Task) bool {
 			if !model.MatchesTag(t.Tags, monthTag) {
 				return false
 			}

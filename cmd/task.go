@@ -67,8 +67,22 @@ var toggleCmd = &cobra.Command{
 	Short: "Cycle task state: todo -> doing -> done -> todo",
 	Args:  cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		selector := strings.Join(args, " ")
-		task, err := storage.FindTaskInFiles(cfg.TasksFilePath(), cfg.JournalFilePath(), selector)
+		rawSelector := strings.Join(args, " ")
+		cleanSelector, taskOnly, journalOnly, isLast := parseSelector(rawSelector)
+		if isLast {
+			return fmt.Errorf("toggle does not support --last")
+		}
+
+		var task *model.Task
+		var err error
+		switch {
+		case taskOnly:
+			task, err = storage.FindTaskBySelector(cfg.TasksFilePath(), cleanSelector)
+		case journalOnly:
+			task, err = storage.FindTaskBySelector(cfg.JournalFilePath(), cleanSelector)
+		default:
+			task, err = storage.FindTaskInFiles(cfg.TasksFilePath(), cfg.JournalFilePath(), cleanSelector)
+		}
 		if err != nil {
 			return err
 		}
@@ -79,7 +93,9 @@ var toggleCmd = &cobra.Command{
 		}
 
 		now := time.Now()
-		_ = storage.SaveBackup(cfg.VaultPath, fmt.Sprintf("toggle %s", selector), targetFile)
+		if err := storage.SaveBackup(cfg.VaultPath, fmt.Sprintf("toggle %s", rawSelector), targetFile); err != nil {
+			return fmt.Errorf("failed saving backup: %w", err)
+		}
 		updated, err := storage.ToggleTask(targetFile, task.LineNumber, now)
 		if err != nil {
 			return err

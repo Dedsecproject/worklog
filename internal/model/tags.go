@@ -42,12 +42,6 @@ func SplitTags(text string) (string, []string) {
 	return strings.Join(lines, "\n"), tags
 }
 
-// ExtractTags returns the unique tags found in s.
-func ExtractTags(s string) []string {
-	_, tags := SplitTags(s)
-	return tags
-}
-
 // NewEntry builds a journal entry from raw user input, moving tags out of the text.
 func NewEntry(raw string, now time.Time) *Entry {
 	text, tags := SplitTags(strings.TrimSpace(raw))

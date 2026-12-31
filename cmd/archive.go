@@ -13,7 +13,6 @@ import (
 
 var (
 	dryRunArchive bool
-	forceArchive  bool
 )
 
 var archiveCmd = &cobra.Command{
@@ -41,15 +40,32 @@ Examples:
 		var summaries []storage.ArchiveSummary
 		archiveSubdir := cfg.GetArchiveDir()
 
-		if !dryRunArchive {
-			_ = storage.SaveBackup(cfg.VaultPath, "archive", cfg.JournalFilePath(), cfg.TasksFilePath())
-		}
-
+		var archivePaths []string
+		targetMonth := ""
 		if len(args) > 0 {
-			targetMonth := args[0]
+			targetMonth = args[0]
 			if _, err := time.Parse("2006-01", targetMonth); err != nil {
 				return fmt.Errorf("invalid month format %q; use YYYY-MM", targetMonth)
 			}
+			archivePaths = []string{filepath.Join(cfg.ArchiveDirPath(), targetMonth+".md")}
+		} else {
+			months, err := storage.FindPastMonths(cfg.JournalFilePath(), cfg.TasksFilePath(), now)
+			if err != nil {
+				return err
+			}
+			for _, m := range months {
+				archivePaths = append(archivePaths, filepath.Join(cfg.ArchiveDirPath(), m+".md"))
+			}
+		}
+
+		if !dryRunArchive {
+			backupPaths := append([]string{cfg.JournalFilePath(), cfg.TasksFilePath()}, archivePaths...)
+			if err := storage.SaveBackup(cfg.VaultPath, "archive", backupPaths...); err != nil {
+				return fmt.Errorf("failed saving backup: %w", err)
+			}
+		}
+
+		if targetMonth != "" {
 			summary, err := storage.ConsolidateMonth(cfg.VaultPath, archiveSubdir, targetMonth, dryRunArchive, now)
 			if err != nil {
 				return err
@@ -91,7 +107,9 @@ Examples:
 		if !dryRunArchive {
 			currentMonth := now.Format("2006-01")
 			cfg.LastArchiveCheck = currentMonth
-			_ = cfg.Save()
+			if err := cfg.Save(); err != nil {
+				return fmt.Errorf("failed saving config: %w", err)
+			}
 		}
 
 		return nil
@@ -100,6 +118,5 @@ Examples:
 
 func init() {
 	archiveCmd.Flags().BoolVarP(&dryRunArchive, "dry-run", "n", false, "Preview consolidation without modifying files")
-	archiveCmd.Flags().BoolVarP(&forceArchive, "force", "f", false, "Force consolidation check even if already run this month")
 	rootCmd.AddCommand(archiveCmd)
 }

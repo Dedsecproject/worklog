@@ -3,6 +3,7 @@ package storage
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -11,9 +12,14 @@ import (
 	"worklog/internal/model"
 )
 
-// MutateFile streams lines from filePath, applies the mutator, writes to a temp file,
-// and atomically replaces the original file.
-func MutateFile(filePath string, mutator func(lineNum int, line string) (newLine string, keep bool, err error)) error {
+func filePermOrDefault(filePath string, fallback os.FileMode) os.FileMode {
+	if info, err := os.Stat(filePath); err == nil && info.Mode().Perm() != 0 {
+		return info.Mode().Perm()
+	}
+	return fallback
+}
+
+func writeFileAtomicWith(filePath string, perm os.FileMode, write func(w io.Writer) error) error {
 	dir := filepath.Dir(filePath)
 	base := filepath.Base(filePath)
 
@@ -29,63 +35,87 @@ func MutateFile(filePath string, mutator func(lineNum int, line string) (newLine
 		}
 	}()
 
+	if err := os.Chmod(tempPath, perm); err != nil {
+		return fmt.Errorf("failed setting temp file permissions: %w", err)
+	}
+	if err := write(tempFile); err != nil {
+		return err
+	}
+	if err := tempFile.Sync(); err != nil {
+		return fmt.Errorf("failed syncing temp file: %w", err)
+	}
+	if err := tempFile.Close(); err != nil {
+		return fmt.Errorf("failed closing temp file: %w", err)
+	}
+	if err := os.Rename(tempPath, filePath); err != nil {
+		return fmt.Errorf("failed atomic rename: %w", err)
+	}
+	return nil
+}
+
+// WriteFileAtomic writes data to filePath via temp file + rename with the given permissions.
+func WriteFileAtomic(filePath string, data []byte, perm os.FileMode) error {
+	return writeFileAtomicWith(filePath, perm, func(w io.Writer) error {
+		_, err := w.Write(data)
+		return err
+	})
+}
+
+// MutateFile streams lines from filePath, applies the mutator, writes to a temp file,
+// and atomically replaces the original file.
+func MutateFile(filePath string, mutator func(lineNum int, line string) (newLine string, keep bool, err error)) error {
 	srcFile, err := os.Open(filePath)
 	if err != nil {
 		return fmt.Errorf("failed to open source file: %w", err)
 	}
-	defer srcFile.Close()
+	srcInfo, _ := srcFile.Stat()
+	srcFile.Close()
 
-	// Preserve original file permissions (default to 0644 if stat fails)
 	origPerm := os.FileMode(0644)
-	if srcInfo, err := srcFile.Stat(); err == nil && srcInfo.Mode().Perm() != 0 {
+	if srcInfo != nil && srcInfo.Mode().Perm() != 0 {
 		origPerm = srcInfo.Mode().Perm()
 	}
-	_ = os.Chmod(tempPath, origPerm)
 
-	scanner := bufio.NewScanner(srcFile)
-	scanner.Buffer(make([]byte, 64*1024), 2*1024*1024)
-	writer := bufio.NewWriter(tempFile)
-	lineNum := 0
-
-	for scanner.Scan() {
-		lineNum++
-		line := scanner.Text()
-
-		newLine, keep, err := mutator(lineNum, line)
+	return writeFileAtomicWith(filePath, origPerm, func(w io.Writer) error {
+		srcFile, err := os.Open(filePath)
 		if err != nil {
-			return err
+			return fmt.Errorf("failed to open source file: %w", err)
+		}
+		defer srcFile.Close()
+
+		scanner := bufio.NewScanner(srcFile)
+		scanner.Buffer(make([]byte, 64*1024), 2*1024*1024)
+		writer := bufio.NewWriter(w)
+		lineNum := 0
+
+		for scanner.Scan() {
+			lineNum++
+			line := scanner.Text()
+
+			newLine, keep, err := mutator(lineNum, line)
+			if err != nil {
+				return err
+			}
+
+			if keep {
+				if !strings.HasSuffix(newLine, "\n") {
+					newLine += "\n"
+				}
+				if _, err := writer.WriteString(newLine); err != nil {
+					return fmt.Errorf("failed writing to temp file: %w", err)
+				}
+			}
 		}
 
-		if keep {
-			if !strings.HasSuffix(newLine, "\n") {
-				newLine += "\n"
-			}
-			if _, err := writer.WriteString(newLine); err != nil {
-				return fmt.Errorf("failed writing to temp file: %w", err)
-			}
+		if err := scanner.Err(); err != nil {
+			return fmt.Errorf("error reading source file: %w", err)
 		}
-	}
 
-	if err := scanner.Err(); err != nil {
-		return fmt.Errorf("error reading source file: %w", err)
-	}
-
-	if err := writer.Flush(); err != nil {
-		return fmt.Errorf("failed flushing temp file: %w", err)
-	}
-
-	_ = tempFile.Sync()
-
-	if err := tempFile.Close(); err != nil {
-		return fmt.Errorf("failed closing temp file: %w", err)
-	}
-
-	// Atomic replace
-	if err := os.Rename(tempPath, filePath); err != nil {
-		return fmt.Errorf("failed atomic rename: %w", err)
-	}
-
-	return nil
+		if err := writer.Flush(); err != nil {
+			return fmt.Errorf("failed flushing temp file: %w", err)
+		}
+		return nil
+	})
 }
 
 // FindTaskInFiles searches tasksFilePath first, and journalFilePath if not found.
@@ -221,14 +251,17 @@ func ToggleTask(filePath string, targetLineNum int, now time.Time) (*model.Task,
 	return updatedTask, nil
 }
 
-// DeleteLine removes the specified line number from filePath.
-func DeleteLine(filePath string, targetLineNum int) (string, error) {
-	var removedLine string
+// DeleteLines removes lineCount lines starting at targetLineNum from filePath.
+func DeleteLines(filePath string, targetLineNum, lineCount int) (string, error) {
+	if lineCount < 1 {
+		lineCount = 1
+	}
+	var removedLines []string
 
 	err := MutateFile(filePath, func(lineNum int, line string) (string, bool, error) {
-		if lineNum == targetLineNum {
-			removedLine = line
-			return "", false, nil // delete line
+		if lineNum >= targetLineNum && lineNum < targetLineNum+lineCount {
+			removedLines = append(removedLines, line)
+			return "", false, nil
 		}
 		return line, true, nil
 	})
@@ -236,20 +269,26 @@ func DeleteLine(filePath string, targetLineNum int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if removedLine == "" {
+	if len(removedLines) == 0 {
 		return "", fmt.Errorf("line %d not found", targetLineNum)
 	}
 
-	return removedLine, nil
+	return strings.Join(removedLines, "\n"), nil
 }
 
-// ReplaceLine replaces the line at targetLineNum with newLine.
-func ReplaceLine(filePath string, targetLineNum int, newLine string) error {
+// ReplaceLines replaces lineCount lines starting at targetLineNum with newLine.
+func ReplaceLines(filePath string, targetLineNum, lineCount int, newLine string) error {
+	if lineCount < 1 {
+		lineCount = 1
+	}
 	found := false
 	err := MutateFile(filePath, func(lineNum int, line string) (string, bool, error) {
 		if lineNum == targetLineNum {
 			found = true
 			return newLine, true, nil
+		}
+		if lineNum > targetLineNum && lineNum < targetLineNum+lineCount {
+			return "", false, nil
 		}
 		return line, true, nil
 	})

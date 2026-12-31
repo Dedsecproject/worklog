@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 	"worklog/internal/model"
 )
 
@@ -87,8 +88,16 @@ func standardizeFile(filePath string, isTasks bool, stats *MigrationStats, dryRu
 				}
 			}
 		} else {
-			entry, err := model.ParseEntry(origLine, lineNum)
-			if err == nil {
+			// Checkbox lines in journal.md are tasks: preserve the checkbox and task format.
+			if task, err := model.ParseTask(origLine, lineNum); err == nil {
+				formatted := strings.TrimRight(task.Markdown(), "\r\n")
+				if formatted != origLine {
+					stats.Changes = append(stats.Changes, fmt.Sprintf("%s:L%d: %s -> %s", filepath.Base(filePath), lineNum, origLine, formatted))
+					changedCount++
+					newLines = append(newLines, formatted)
+					continue
+				}
+			} else if entry, err := model.ParseEntry(origLine, lineNum); err == nil {
 				formatted := strings.TrimRight(entry.Markdown(), "\r\n")
 				if formatted != origLine {
 					stats.Changes = append(stats.Changes, fmt.Sprintf("%s:L%d: %s -> %s", filepath.Base(filePath), lineNum, origLine, formatted))
@@ -120,70 +129,58 @@ func standardizeFile(filePath string, isTasks bool, stats *MigrationStats, dryRu
 }
 
 func migrateLegacyWorklog(vaultDir, legacyPath, tasksPath, journalPath string, stats *MigrationStats, dryRun bool) error {
-	f, err := os.Open(legacyPath)
+	legacyTasks, err := ScanTasks(legacyPath, nil)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	legacyEntries, err := ScanEntries(legacyPath, nil)
+	if err != nil {
+		return err
+	}
+
+	dedupKey := func(date time.Time, text string) string {
+		d := ""
+		if !date.IsZero() {
+			d = date.Format(model.TimestampFormat)
+		}
+		return d + "\x00" + strings.ToLower(strings.TrimSpace(text))
+	}
 
 	// Existing task keys to prevent duplicates
 	existingTasks, _ := ScanTasks(tasksPath, nil)
 	taskSet := make(map[string]bool)
 	for _, t := range existingTasks {
-		taskSet[strings.ToLower(strings.TrimSpace(t.Text))] = true
+		taskSet[dedupKey(t.CreatedAt, t.Text)] = true
 	}
 
 	// Existing entry keys to prevent duplicates
 	existingEntries, _ := ScanEntries(journalPath, nil)
 	entrySet := make(map[string]bool)
 	for _, e := range existingEntries {
-		entrySet[strings.ToLower(strings.TrimSpace(e.Text))] = true
+		entrySet[dedupKey(e.Timestamp, e.Text)] = true
 	}
 
 	var newTasks []*model.Task
 	var newEntries []*model.Entry
 
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 64*1024), 2*1024*1024)
-	lineNum := 0
-
-	for scanner.Scan() {
-		lineNum++
-		line := scanner.Text()
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "<!--") {
-			continue
-		}
-
-		// Try parsing as task first
-		task, err := model.ParseTask(line, lineNum)
-		if err == nil {
-			key := strings.ToLower(strings.TrimSpace(task.Text))
-			if !taskSet[key] {
-				taskSet[key] = true
-				newTasks = append(newTasks, task)
-				stats.WorklogTasksMoved++
-				stats.Changes = append(stats.Changes, fmt.Sprintf("worklog.md -> tasks.md: %s", strings.TrimRight(task.Markdown(), "\r\n")))
-			}
-			continue
-		}
-
-		// Try parsing as entry
-		entry, err := model.ParseEntry(line, lineNum)
-		if err == nil {
-			key := strings.ToLower(strings.TrimSpace(entry.Text))
-			if !entrySet[key] {
-				entrySet[key] = true
-				newEntries = append(newEntries, entry)
-				stats.WorklogEntriesMoved++
-				stats.Changes = append(stats.Changes, fmt.Sprintf("worklog.md -> journal.md: %s", strings.TrimRight(entry.Markdown(), "\r\n")))
-			}
-			continue
+	for _, task := range legacyTasks {
+		key := dedupKey(task.CreatedAt, task.Text)
+		if !taskSet[key] {
+			taskSet[key] = true
+			newTasks = append(newTasks, task)
+			stats.WorklogTasksMoved++
+			stats.Changes = append(stats.Changes, fmt.Sprintf("worklog.md -> tasks.md: %s", strings.TrimRight(task.Markdown(), "\r\n")))
 		}
 	}
 
-	if err := scanner.Err(); err != nil {
-		return err
+	for _, entry := range legacyEntries {
+		key := dedupKey(entry.Timestamp, entry.Text)
+		if !entrySet[key] {
+			entrySet[key] = true
+			newEntries = append(newEntries, entry)
+			stats.WorklogEntriesMoved++
+			stats.Changes = append(stats.Changes, fmt.Sprintf("worklog.md -> journal.md: %s", strings.TrimRight(entry.Markdown(), "\r\n")))
+		}
 	}
 
 	if !dryRun {
@@ -212,43 +209,6 @@ func migrateLegacyWorklog(vaultDir, legacyPath, tasksPath, journalPath string, s
 }
 
 func rewriteFileAtomically(filePath string, lines []string) error {
-	dir := filepath.Dir(filePath)
-	base := filepath.Base(filePath)
-
-	origPerm := os.FileMode(0644)
-	if info, err := os.Stat(filePath); err == nil && info.Mode().Perm() != 0 {
-		origPerm = info.Mode().Perm()
-	}
-
-	tempFile, err := os.CreateTemp(dir, base+".*.tmp")
-	if err != nil {
-		return err
-	}
-	tempPath := tempFile.Name()
-	defer func() {
-		_ = tempFile.Close()
-		if _, err := os.Stat(tempPath); err == nil {
-			_ = os.Remove(tempPath)
-		}
-	}()
-
-	_ = os.Chmod(tempPath, origPerm)
-
-	writer := bufio.NewWriter(tempFile)
-	for _, l := range lines {
-		if _, err := writer.WriteString(l + "\n"); err != nil {
-			return err
-		}
-	}
-	if err := writer.Flush(); err != nil {
-		return err
-	}
-	if err := tempFile.Sync(); err != nil {
-		return err
-	}
-	if err := tempFile.Close(); err != nil {
-		return err
-	}
-
-	return os.Rename(tempPath, filePath)
+	content := strings.Join(lines, "\n") + "\n"
+	return WriteFileAtomic(filePath, []byte(content), filePermOrDefault(filePath, 0644))
 }
