@@ -17,15 +17,14 @@ const (
 
 const (
 	TimestampFormat = "2006-01-02 15:04"
-	DateFormat      = "2006-01-02"
 	TasksFileName   = "tasks.md"
 	JournalFileName = "journal.md"
 )
 
 var (
-	doneTagRegex     = regexp.MustCompile(`\(done:\s*(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2})\)`)
-	taskPrefixRegex  = regexp.MustCompile(`^-\s*\[(\s*|\/|x|X|-)\]\s*`)
-	mdCommentRegex   = regexp.MustCompile(`(?s)<!--.*?-->`)
+	doneTagRegex    = regexp.MustCompile(`\(done:\s*(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2})\)`)
+	taskPrefixRegex = regexp.MustCompile(`^-\s*\[(\s*|\/|x|X|-)\]\s*`)
+	mdCommentRegex  = regexp.MustCompile(`(?s)<!--.*?-->`)
 )
 
 // StripMarkdownComments removes markdown comments <!-- ... --> from a string.

@@ -83,6 +83,88 @@ func TestMigrateStandardization(t *testing.T) {
 	}
 }
 
+func TestMigratePreservesJournalCheckboxes(t *testing.T) {
+	tmpDir := t.TempDir()
+	journalFile := filepath.Join(tmpDir, model.JournalFileName)
+	content := "- [/] Fix auth [2026-10-24T14:30] #backend\n- [ ] Plain task [2026-10-24T15:00]\n"
+	if err := os.WriteFile(journalFile, []byte(content), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := Migrate(tmpDir, false); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(journalFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.TrimSpace(string(data))
+	want := "- [/] 2026-10-24 14:30 Fix auth #backend\n- [ ] 2026-10-24 15:00 Plain task"
+	if got != want {
+		t.Errorf("journal checkboxes not preserved:\ngot:  %q\nwant: %q", got, want)
+	}
+}
+
+func TestMigrateLegacyMultilineAndDatedDedup(t *testing.T) {
+	tmpDir := t.TempDir()
+	tasksFile := filepath.Join(tmpDir, model.TasksFileName)
+	journalFile := filepath.Join(tmpDir, model.JournalFileName)
+	legacyFile := filepath.Join(tmpDir, "worklog.md")
+
+	if err := os.WriteFile(tasksFile, []byte(""), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(journalFile, []byte("- 2026-10-19 09:00 Daily standup\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	legacy := `- [ ] 2026-10-20 12:00 Legacy task
+  task detail line
+- 2026-10-19 09:00 Daily standup
+- 2026-10-20 12:30 Daily standup
+- 2026-10-20 13:00 Legacy entry
+  entry detail line
+`
+	if err := os.WriteFile(legacyFile, []byte(legacy), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	stats, err := Migrate(tmpDir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.WorklogTasksMoved != 1 {
+		t.Errorf("WorklogTasksMoved = %d, want 1", stats.WorklogTasksMoved)
+	}
+	if stats.WorklogEntriesMoved != 2 {
+		t.Errorf("WorklogEntriesMoved = %d, want 2", stats.WorklogEntriesMoved)
+	}
+
+	tasks, err := ScanTasks(tasksFile, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tasks) != 1 || !strings.Contains(tasks[0].Text, "task detail line") {
+		t.Errorf("multiline legacy task not migrated with continuation: %+v", tasks)
+	}
+
+	entries, err := ScanEntries(journalFile, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 3 {
+		t.Fatalf("expected 3 journal entries (including same text on a different date), got %d", len(entries))
+	}
+	foundContinuation := false
+	for _, e := range entries {
+		if strings.Contains(e.Text, "entry detail line") {
+			foundContinuation = true
+		}
+	}
+	if !foundContinuation {
+		t.Errorf("multiline legacy entry continuation lost: %+v", entries)
+	}
+}
+
 func TestMigrateLegacyWorklogFile(t *testing.T) {
 	tmpDir := t.TempDir()
 

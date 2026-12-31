@@ -34,7 +34,9 @@ Examples:
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if !migrateDryRun {
 			legacyPath := filepath.Join(cfg.VaultPath, "worklog.md")
-			_ = storage.SaveBackup(cfg.VaultPath, "migrate", cfg.JournalFilePath(), cfg.TasksFilePath(), legacyPath)
+			if err := storage.SaveBackup(cfg.VaultPath, "migrate", cfg.JournalFilePath(), cfg.TasksFilePath(), legacyPath, legacyPath+".migrated"); err != nil {
+				return fmt.Errorf("failed saving backup: %w", err)
+			}
 		}
 
 		stats, err := storage.Migrate(cfg.VaultPath, migrateDryRun)

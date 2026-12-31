@@ -54,6 +54,20 @@ func TestLoadPrecedence(t *testing.T) {
 	}
 }
 
+func TestLoadInvalidConfigReturnsError(t *testing.T) {
+	tempDir := t.TempDir()
+	configFile := filepath.Join(tempDir, "config.json")
+	t.Setenv("WORKLOG_CONFIG", configFile)
+	if err := os.WriteFile(configFile, []byte("{not valid json"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := Load("")
+	if err == nil {
+		t.Fatalf("expected error loading invalid config, got cfg %+v", cfg)
+	}
+}
+
 func TestEnsureDir(t *testing.T) {
 	tempDir := t.TempDir()
 	cfg := &Config{

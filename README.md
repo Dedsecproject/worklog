@@ -18,7 +18,7 @@
 - **✨ Responsive Word Wrapping & Hanging Indents:** Automatic terminal-width word wrapping with surgical hanging indents for tasks, journal entries, and multi-line notes without breaking words mid-character or misaligning checkboxes.
 - **🔍 Smart Disambiguation:** Differentiates between tasks (`#t:1`) and journal entries (`#j:1`) so modifications and deletions are unambiguous.
 - **⚡ In-Progress Tracking:** Notes and tasks marked with `[/]` are automatically highlighted in a dedicated dashboard view.
-- **🐚 Automatic Shell Completion:** Zero-config shell completion for Zsh, Bash, and Fish without duplicate entries.
+- **🐚 Shell Completion:** Generate completions with `worklog completion <shell>` (Zsh, Bash, Fish) — no automatic edits to shell rc files.
 
 ---
 

@@ -259,9 +259,11 @@ Selectors:
 			}
 		}
 
-		_ = storage.SaveBackup(cfg.VaultPath, fmt.Sprintf("rm %s", item.Display), item.FilePath)
+		if err := storage.SaveBackup(cfg.VaultPath, fmt.Sprintf("rm %s", item.Display), item.FilePath); err != nil {
+			return fmt.Errorf("failed saving backup: %w", err)
+		}
 
-		_, err = storage.DeleteLine(item.FilePath, item.LineNumber)
+		_, err = storage.DeleteLines(item.FilePath, item.LineNumber, strings.Count(item.RawLine, "\n")+1)
 		if err != nil {
 			return fmt.Errorf("failed deleting line: %w", err)
 		}
@@ -300,7 +302,10 @@ Selectors:
 			return err
 		}
 
-		_ = storage.SaveBackup(cfg.VaultPath, fmt.Sprintf("edit %s", item.Display), item.FilePath)
+		if err := storage.SaveBackup(cfg.VaultPath, fmt.Sprintf("edit %s", item.Display), item.FilePath); err != nil {
+			return fmt.Errorf("failed saving backup: %w", err)
+		}
+		span := strings.Count(item.RawLine, "\n") + 1
 
 		if item.IsTask {
 			task := item.Task
@@ -309,7 +314,7 @@ Selectors:
 				task.Text = cleanedText
 				task.Tags = tags
 				newLine := strings.TrimRight(task.Markdown(), "\n")
-				if err := storage.ReplaceLine(item.FilePath, item.LineNumber, newLine); err != nil {
+				if err := storage.ReplaceLines(item.FilePath, item.LineNumber, span, newLine); err != nil {
 					return err
 				}
 				ui.PrintSuccess(os.Stdout, "Task updated: %s", ui.FormatTaskLine(task, true))
@@ -325,7 +330,7 @@ Selectors:
 				fmt.Println("No changes made.")
 				return nil
 			}
-			if err := storage.ReplaceLine(item.FilePath, item.LineNumber, editedLine); err != nil {
+			if err := storage.ReplaceLines(item.FilePath, item.LineNumber, span, editedLine); err != nil {
 				return err
 			}
 			ui.PrintSuccess(os.Stdout, "Task updated")
@@ -339,7 +344,7 @@ Selectors:
 			entry.Text = cleanedText
 			entry.Tags = tags
 			newLine := strings.TrimRight(entry.Markdown(), "\n")
-			if err := storage.ReplaceLine(item.FilePath, item.LineNumber, newLine); err != nil {
+			if err := storage.ReplaceLines(item.FilePath, item.LineNumber, span, newLine); err != nil {
 				return err
 			}
 			ui.PrintSuccess(os.Stdout, "Journal entry updated: %s", ui.FormatEntryLine(entry, true))
@@ -355,7 +360,7 @@ Selectors:
 			fmt.Println("No changes made.")
 			return nil
 		}
-		if err := storage.ReplaceLine(item.FilePath, item.LineNumber, editedLine); err != nil {
+		if err := storage.ReplaceLines(item.FilePath, item.LineNumber, span, editedLine); err != nil {
 			return err
 		}
 		ui.PrintSuccess(os.Stdout, "Journal entry updated")

@@ -3,24 +3,22 @@ package config
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"worklog/internal/model"
+	"worklog/internal/storage"
 )
 
 const (
-	DefaultDateFormat = "2006-01-02"
-	DefaultTimeFormat = "15:04"
-	TasksFileName     = model.TasksFileName
-	JournalFileName   = model.JournalFileName
+	TasksFileName   = model.TasksFileName
+	JournalFileName = model.JournalFileName
 )
 
 type Config struct {
 	VaultPath        string `json:"vault_path"`
 	DefaultEditor    string `json:"default_editor,omitempty"`
-	DateFormat       string `json:"date_format,omitempty"`
-	TimeFormat       string `json:"time_format,omitempty"`
 	AutoArchive      *bool  `json:"auto_archive,omitempty"`
 	ArchiveDir       string `json:"archive_dir,omitempty"`
 	LastArchiveCheck string `json:"last_archive_check,omitempty"`
@@ -64,40 +62,34 @@ func DefaultConfigPath() (string, error) {
 // 3. Local config file (~/.config/worklog/config.json)
 // 4. Default fallback (~/.local/share/worklog if exists, otherwise ~/worklog)
 func Load(flagPath string) (*Config, error) {
-	cfg := &Config{
-		DateFormat: DefaultDateFormat,
-		TimeFormat: DefaultTimeFormat,
-	}
+	cfg := &Config{}
 
 	configPath, err := DefaultConfigPath()
 	if err == nil {
 		cfg.ConfigPath = configPath
-		if fileData, err := os.ReadFile(configPath); err == nil {
+		if fileData, readErr := os.ReadFile(configPath); readErr == nil {
 			var fileCfg Config
-			if err := json.Unmarshal(fileData, &fileCfg); err == nil {
-				if fileCfg.VaultPath != "" {
-					cfg.VaultPath = fileCfg.VaultPath
-					cfg.PersistedVault = fileCfg.VaultPath
-				}
-				if fileCfg.DefaultEditor != "" {
-					cfg.DefaultEditor = fileCfg.DefaultEditor
-				}
-				if fileCfg.DateFormat != "" {
-					cfg.DateFormat = fileCfg.DateFormat
-				}
-				if fileCfg.TimeFormat != "" {
-					cfg.TimeFormat = fileCfg.TimeFormat
-				}
-				if fileCfg.AutoArchive != nil {
-					cfg.AutoArchive = fileCfg.AutoArchive
-				}
-				if fileCfg.ArchiveDir != "" {
-					cfg.ArchiveDir = fileCfg.ArchiveDir
-				}
-				if fileCfg.LastArchiveCheck != "" {
-					cfg.LastArchiveCheck = fileCfg.LastArchiveCheck
-				}
+			if err := json.Unmarshal(fileData, &fileCfg); err != nil {
+				return nil, fmt.Errorf("invalid config file %s: %w", configPath, err)
 			}
+			if fileCfg.VaultPath != "" {
+				cfg.VaultPath = fileCfg.VaultPath
+				cfg.PersistedVault = fileCfg.VaultPath
+			}
+			if fileCfg.DefaultEditor != "" {
+				cfg.DefaultEditor = fileCfg.DefaultEditor
+			}
+			if fileCfg.AutoArchive != nil {
+				cfg.AutoArchive = fileCfg.AutoArchive
+			}
+			if fileCfg.ArchiveDir != "" {
+				cfg.ArchiveDir = fileCfg.ArchiveDir
+			}
+			if fileCfg.LastArchiveCheck != "" {
+				cfg.LastArchiveCheck = fileCfg.LastArchiveCheck
+			}
+		} else if !os.IsNotExist(readErr) {
+			return nil, fmt.Errorf("failed reading config file %s: %w", configPath, readErr)
 		}
 	}
 
@@ -213,10 +205,6 @@ func (c *Config) SetValue(key, value string) error {
 		c.PersistedVault = expanded
 	case "default_editor", "editor":
 		c.DefaultEditor = value
-	case "date_format":
-		c.DateFormat = value
-	case "time_format":
-		c.TimeFormat = value
 	case "auto_archive", "autoarchive", "archive":
 		valLower := strings.ToLower(value)
 		b := valLower == "true" || valLower == "yes" || valLower == "1" || valLower == "on"
@@ -226,7 +214,7 @@ func (c *Config) SetValue(key, value string) error {
 	case "last_archive_check":
 		c.LastArchiveCheck = value
 	default:
-		return errors.New("unknown config key (valid keys: vault_path, default_editor, date_format, time_format, auto_archive, archive_dir)")
+		return errors.New("unknown config key (valid keys: vault_path, default_editor, auto_archive, archive_dir)")
 	}
 	return nil
 }
@@ -238,10 +226,6 @@ func (c *Config) GetValue(key string) (string, error) {
 		return c.VaultPath, nil
 	case "default_editor", "editor":
 		return c.DefaultEditor, nil
-	case "date_format":
-		return c.DateFormat, nil
-	case "time_format":
-		return c.TimeFormat, nil
 	case "auto_archive", "autoarchive", "archive":
 		if c.IsAutoArchiveEnabled() {
 			return "true", nil
@@ -252,7 +236,7 @@ func (c *Config) GetValue(key string) (string, error) {
 	case "last_archive_check":
 		return c.LastArchiveCheck, nil
 	default:
-		return "", errors.New("unknown config key (valid keys: vault_path, default_editor, date_format, time_format, auto_archive, archive_dir)")
+		return "", errors.New("unknown config key (valid keys: vault_path, default_editor, auto_archive, archive_dir)")
 	}
 }
 
@@ -279,5 +263,9 @@ func (c *Config) Save() error {
 		return err
 	}
 
-	return os.WriteFile(c.ConfigPath, data, 0644)
+	perm := os.FileMode(0644)
+	if info, err := os.Stat(c.ConfigPath); err == nil && info.Mode().Perm() != 0 {
+		perm = info.Mode().Perm()
+	}
+	return storage.WriteFileAtomic(c.ConfigPath, data, perm)
 }

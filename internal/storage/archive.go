@@ -211,7 +211,7 @@ func WriteArchiveFile(filePath, month string, tasks []*model.Task, entries []*mo
 		var newTasksSB strings.Builder
 		for _, t := range tasks {
 			md := t.Markdown()
-			if !strings.Contains(content, strings.TrimSpace(md)) {
+			if !archiveContainsBlock(content, md) {
 				newTasksSB.WriteString(md)
 			}
 		}
@@ -243,7 +243,7 @@ func WriteArchiveFile(filePath, month string, tasks []*model.Task, entries []*mo
 		var newEntriesSB strings.Builder
 		for _, e := range entries {
 			md := e.Markdown()
-			if !strings.Contains(content, strings.TrimSpace(md)) {
+			if !archiveContainsBlock(content, md) {
 				newEntriesSB.WriteString(md)
 			}
 		}
@@ -269,26 +269,31 @@ func WriteArchiveFile(filePath, month string, tasks []*model.Task, entries []*mo
 		}
 	}
 
-	// Atomic write
-	dir := filepath.Dir(filePath)
-	tempFile, err := os.CreateTemp(dir, "archive-*.tmp")
-	if err != nil {
-		return fmt.Errorf("failed creating temp archive file: %w", err)
-	}
-	tempPath := tempFile.Name()
-	defer func() {
-		_ = tempFile.Close()
-		_ = os.Remove(tempPath)
-	}()
+	return WriteFileAtomic(filePath, []byte(content), filePermOrDefault(filePath, 0644))
+}
 
-	_ = os.Chmod(tempPath, 0644)
-	if _, err := tempFile.WriteString(content); err != nil {
-		return err
+// archiveContainsBlock reports whether content already contains block as exact complete lines.
+func archiveContainsBlock(content, block string) bool {
+	normalize := func(s string) []string {
+		s = strings.ReplaceAll(s, "\r\n", "\n")
+		return strings.Split(strings.Trim(s, "\n"), "\n")
 	}
-	_ = tempFile.Sync()
-	if err := tempFile.Close(); err != nil {
-		return err
+	haystack := normalize(content)
+	needle := normalize(block)
+	if len(needle) == 0 {
+		return true
 	}
-
-	return os.Rename(tempPath, filePath)
+	for i := 0; i+len(needle) <= len(haystack); i++ {
+		match := true
+		for j := range needle {
+			if haystack[i+j] != needle[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return true
+		}
+	}
+	return false
 }

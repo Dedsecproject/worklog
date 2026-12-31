@@ -73,3 +73,51 @@ func TestUndoFlow(t *testing.T) {
 		t.Errorf("subsequent undo should have failed, but succeeded")
 	}
 }
+
+func TestUndoRemovesCreatedAndRestoresNestedFiles(t *testing.T) {
+	tmpDir := t.TempDir()
+	tasksFile := filepath.Join(tmpDir, "tasks.md")
+	archiveFile := filepath.Join(tmpDir, "archive", "2026-10.md")
+	if err := os.MkdirAll(filepath.Dir(archiveFile), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tasksFile, []byte("original tasks\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(archiveFile, []byte("original archive\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	createdFile := filepath.Join(tmpDir, "archive", "2026-11.md")
+
+	if err := SaveBackup(tmpDir, "archive", tasksFile, archiveFile, createdFile); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tasksFile, []byte("mutated tasks\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(archiveFile, []byte("mutated archive\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(createdFile, []byte("new archive\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	meta, err := Undo(tmpDir)
+	if err != nil {
+		t.Fatalf("Undo failed: %v", err)
+	}
+	if len(meta.Created) != 1 || meta.Created[0] != filepath.Join("archive", "2026-11.md") {
+		t.Errorf("unexpected Created list: %v", meta.Created)
+	}
+	data, _ := os.ReadFile(tasksFile)
+	if string(data) != "original tasks\n" {
+		t.Errorf("tasks not restored: %q", string(data))
+	}
+	data, _ = os.ReadFile(archiveFile)
+	if string(data) != "original archive\n" {
+		t.Errorf("archive not restored: %q", string(data))
+	}
+	if _, err := os.Stat(createdFile); !os.IsNotExist(err) {
+		t.Errorf("created archive file should have been removed on undo")
+	}
+}

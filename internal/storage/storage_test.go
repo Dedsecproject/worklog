@@ -109,9 +109,9 @@ func TestAtomicMutations(t *testing.T) {
 	}
 
 	// Delete task 2 (at line 2)
-	removed, err := DeleteLine(tasksFile, 2)
+	removed, err := DeleteLines(tasksFile, 2, 1)
 	if err != nil {
-		t.Fatalf("DeleteLine failed: %v", err)
+		t.Fatalf("DeleteLines failed: %v", err)
 	}
 	if !strings.Contains(removed, "Task to delete") {
 		t.Errorf("unexpected removed line: %s", removed)
@@ -206,6 +206,129 @@ func TestMultilineTaskFilteredScanning(t *testing.T) {
 	}
 	if strings.Contains(tasks[1].Text, "Continuation for task two") {
 		t.Errorf("continuation line leaked into task 1: %q", tasks[1].Text)
+	}
+}
+
+func TestMultilineDeleteAndReplace(t *testing.T) {
+	tempDir := t.TempDir()
+	tasksFile := filepath.Join(tempDir, "tasks.md")
+
+	content := "- [ ] 2026-11-06 14:30 Task one\n  cont one\n  cont two\n- [ ] 2026-11-06 14:40 Task two\n"
+	if err := os.WriteFile(tasksFile, []byte(content), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	task, err := FindTaskBySelector(tasksFile, "Task one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	span := strings.Count(task.RawLine, "\n") + 1
+	if err := ReplaceLines(tasksFile, task.LineNumber, span, "- [ ] 2026-11-06 14:30 Replaced task\n  new continuation"); err != nil {
+		t.Fatalf("ReplaceLines failed: %v", err)
+	}
+	data, _ := os.ReadFile(tasksFile)
+	if strings.Contains(string(data), "cont one") || strings.Contains(string(data), "cont two") {
+		t.Errorf("old continuation lines remained after replace: %q", string(data))
+	}
+	if !strings.Contains(string(data), "Replaced task") || !strings.Contains(string(data), "new continuation") {
+		t.Errorf("replacement content missing: %q", string(data))
+	}
+
+	// Now delete the replaced multi-line task and ensure the next task remains.
+	replaced, err := FindTaskBySelector(tasksFile, "Replaced task")
+	if err != nil {
+		t.Fatal(err)
+	}
+	removed, err := DeleteLines(tasksFile, replaced.LineNumber, strings.Count(replaced.RawLine, "\n")+1)
+	if err != nil {
+		t.Fatalf("DeleteLines failed: %v", err)
+	}
+	if !strings.Contains(removed, "new continuation") {
+		t.Errorf("expected full block removal, got %q", removed)
+	}
+	data, _ = os.ReadFile(tasksFile)
+	if strings.TrimSpace(string(data)) != "- [ ] 2026-11-06 14:40 Task two" {
+		t.Errorf("unexpected remaining file: %q", string(data))
+	}
+}
+
+func TestBlankLineResetsScannerContinuation(t *testing.T) {
+	tempDir := t.TempDir()
+	tasksFile := filepath.Join(tempDir, "tasks.md")
+	journalFile := filepath.Join(tempDir, "journal.md")
+
+	tasksContent := "- [ ] 2026-11-06 14:30 Task one\n  real continuation\n\n  orphan after blank\n- [ ] 2026-11-06 14:40 Task two\n"
+	if err := os.WriteFile(tasksFile, []byte(tasksContent), 0644); err != nil {
+		t.Fatal(err)
+	}
+	tasks, err := ScanTasks(tasksFile, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tasks) != 2 {
+		t.Fatalf("expected 2 tasks, got %d", len(tasks))
+	}
+	if strings.Contains(tasks[0].Text, "orphan") {
+		t.Errorf("blank line did not reset task continuation: %q", tasks[0].Text)
+	}
+	if !strings.Contains(tasks[0].Text, "real continuation") {
+		t.Errorf("real continuation missing: %q", tasks[0].Text)
+	}
+
+	journalContent := "- 2026-11-06 14:30 Entry one\n  real continuation\n\n  orphan after blank\n- 2026-11-06 14:40 Entry two\n"
+	if err := os.WriteFile(journalFile, []byte(journalContent), 0644); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := ScanEntries(journalFile, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("expected 2 entries, got %d", len(entries))
+	}
+	if strings.Contains(entries[0].Text, "orphan") {
+		t.Errorf("blank line did not reset entry continuation: %q", entries[0].Text)
+	}
+}
+
+func TestCheckboxLineNotDoubleCounted(t *testing.T) {
+	tempDir := t.TempDir()
+	tasksFile := filepath.Join(tempDir, "tasks.md")
+	journalFile := filepath.Join(tempDir, "journal.md")
+
+	if err := os.WriteFile(tasksFile, []byte("- [ ] 2026-11-06 14:00 Task #backend\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	journalContent := "- [/] 2026-11-06 14:30 Journal checkbox #backend\n- 2026-11-06 14:31 Normal note #docs\n"
+	if err := os.WriteFile(journalFile, []byte(journalContent), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	entries, err := ScanEntries(journalFile, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Text != "Normal note" {
+		t.Fatalf("expected only the plain journal entry, got %+v", entries)
+	}
+
+	journalTasks, err := ScanTasks(journalFile, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(journalTasks) != 1 {
+		t.Fatalf("expected checkbox line as journal task, got %d", len(journalTasks))
+	}
+
+	_, counts, err := CollectTags(tasksFile, journalFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if counts["#backend"] != 2 {
+		t.Errorf("#backend count = %d, want 2", counts["#backend"])
+	}
+	if counts["#docs"] != 1 {
+		t.Errorf("#docs count = %d, want 1", counts["#docs"])
 	}
 }
 

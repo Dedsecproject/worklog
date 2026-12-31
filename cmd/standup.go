@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 	"worklog/internal/model"
-	"worklog/internal/storage"
 	"worklog/internal/ui"
 
 	"github.com/spf13/cobra"
@@ -50,7 +49,7 @@ Examples:
 		sinceDate := now.AddDate(0, 0, -days)
 		sinceDateStr := sinceDate.Format("2006-01-02")
 
-		tasks, err := storage.ScanAllTasks(cfg.TasksFilePath(), cfg.JournalFilePath(), nil)
+		tasks, err := scanAllTasksWithArchives(nil)
 		if err != nil {
 			return fmt.Errorf("failed reading tasks: %w", err)
 		}
@@ -79,72 +78,17 @@ Examples:
 		var sb strings.Builder
 		sb.WriteString(fmt.Sprintf("## 🚀 Standup Summary — %s\n\n", now.Format("Monday, Jan 2")))
 
-		sb.WriteString("### ✅ Completed Recently\n")
-		if len(doneTasks) == 0 {
-			sb.WriteString("*(no tasks completed)*\n")
-		} else {
-			for _, t := range doneTasks {
-				tagsStr := ""
-				if len(t.Tags) > 0 {
-					tagsStr = " " + strings.Join(t.Tags, " ")
-				}
-				lines := strings.Split(t.Text, "\n")
-				sb.WriteString(fmt.Sprintf("- %s%s\n", lines[0], tagsStr))
-				for i := 1; i < len(lines); i++ {
-					trimmed := strings.TrimSpace(lines[i])
-					if trimmed != "" {
-						sb.WriteString(fmt.Sprintf("  %s\n", trimmed))
-					}
-				}
-			}
-		}
+		writeStandupSection(&sb, "### ✅ Completed Recently\n", "*(no tasks completed)*\n", doneTasks)
 		sb.WriteString("\n")
 
-		sb.WriteString("### ⚡ Working on Today\n")
-		if len(doingTasks) == 0 {
-			sb.WriteString("*(none in progress)*\n")
-		} else {
-			for _, t := range doingTasks {
-				tagsStr := ""
-				if len(t.Tags) > 0 {
-					tagsStr = " " + strings.Join(t.Tags, " ")
-				}
-				lines := strings.Split(t.Text, "\n")
-				sb.WriteString(fmt.Sprintf("- %s%s\n", lines[0], tagsStr))
-				for i := 1; i < len(lines); i++ {
-					trimmed := strings.TrimSpace(lines[i])
-					if trimmed != "" {
-						sb.WriteString(fmt.Sprintf("  %s\n", trimmed))
-					}
-				}
-			}
-		}
+		writeStandupSection(&sb, "### ⚡ Working on Today\n", "*(none in progress)*\n", doingTasks)
 		sb.WriteString("\n")
 
-		sb.WriteString("### 📋 Up Next\n")
 		limit := 5
 		if len(todoTasks) < limit {
 			limit = len(todoTasks)
 		}
-		if limit == 0 {
-			sb.WriteString("*(backlog empty)*\n")
-		} else {
-			for i := 0; i < limit; i++ {
-				t := todoTasks[i]
-				tagsStr := ""
-				if len(t.Tags) > 0 {
-					tagsStr = " " + strings.Join(t.Tags, " ")
-				}
-				lines := strings.Split(t.Text, "\n")
-				sb.WriteString(fmt.Sprintf("- %s%s\n", lines[0], tagsStr))
-				for j := 1; j < len(lines); j++ {
-					trimmed := strings.TrimSpace(lines[j])
-					if trimmed != "" {
-						sb.WriteString(fmt.Sprintf("  %s\n", trimmed))
-					}
-				}
-			}
-		}
+		writeStandupSection(&sb, "### 📋 Up Next\n", "*(backlog empty)*\n", todoTasks[:limit])
 
 		rendered := sb.String()
 		fmt.Println(rendered)
@@ -159,6 +103,28 @@ Examples:
 
 		return nil
 	},
+}
+
+func writeStandupSection(sb *strings.Builder, heading, empty string, tasks []*model.Task) {
+	sb.WriteString(heading)
+	if len(tasks) == 0 {
+		sb.WriteString(empty)
+		return
+	}
+	for _, t := range tasks {
+		tagsStr := ""
+		if len(t.Tags) > 0 {
+			tagsStr = " " + strings.Join(t.Tags, " ")
+		}
+		lines := strings.Split(t.Text, "\n")
+		sb.WriteString(fmt.Sprintf("- %s%s\n", lines[0], tagsStr))
+		for i := 1; i < len(lines); i++ {
+			trimmed := strings.TrimSpace(lines[i])
+			if trimmed != "" {
+				sb.WriteString(fmt.Sprintf("  %s\n", trimmed))
+			}
+		}
+	}
 }
 
 func copyToClipboard(text string) error {

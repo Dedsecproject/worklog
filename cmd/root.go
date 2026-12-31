@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 	"worklog/internal/config"
@@ -15,12 +16,10 @@ import (
 var (
 	vaultPathFlag string
 	cfg           *config.Config
-	appVersion    = "dev"
 )
 
 // SetVersion sets the application version string.
 func SetVersion(v string) {
-	appVersion = v
 	rootCmd.Version = v
 }
 
@@ -130,16 +129,32 @@ func maybeAutoArchive(cmd *cobra.Command) {
 	}
 
 	// First time encountering a new month: consolidate past months
-	summaries, err := storage.ConsolidatePastMonths(cfg.VaultPath, cfg.GetArchiveDir(), false, now)
-	if err == nil {
-		cfg.LastArchiveCheck = currentMonth
-		_ = cfg.Save()
-		if len(summaries) > 0 {
-			for _, s := range summaries {
-				ui.PrintDim(os.Stderr, "ℹ Consolidated %s -> %s/%s.md (%d entries, %d completed tasks)\n",
-					s.Month, cfg.GetArchiveDir(), s.Month, s.JournalCount, s.TaskCount)
-			}
+	pastMonths, err := storage.FindPastMonths(cfg.JournalFilePath(), cfg.TasksFilePath(), now)
+	if err != nil {
+		return
+	}
+	if len(pastMonths) > 0 {
+		backupPaths := []string{cfg.JournalFilePath(), cfg.TasksFilePath()}
+		for _, m := range pastMonths {
+			backupPaths = append(backupPaths, filepath.Join(cfg.ArchiveDirPath(), m+".md"))
 		}
+		if err := storage.SaveBackup(cfg.VaultPath, "auto-archive", backupPaths...); err != nil {
+			ui.PrintError(os.Stderr, "auto-archive skipped: %v", err)
+			return
+		}
+		summaries, err := storage.ConsolidatePastMonths(cfg.VaultPath, cfg.GetArchiveDir(), false, now)
+		if err != nil {
+			return
+		}
+		for _, s := range summaries {
+			ui.PrintDim(os.Stderr, "ℹ Consolidated %s -> %s/%s.md (%d entries, %d completed tasks)\n",
+				s.Month, cfg.GetArchiveDir(), s.Month, s.JournalCount, s.TaskCount)
+		}
+	}
+
+	cfg.LastArchiveCheck = currentMonth
+	if err := cfg.Save(); err != nil {
+		ui.PrintError(os.Stderr, "failed saving config: %v", err)
 	}
 }
 

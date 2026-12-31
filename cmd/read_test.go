@@ -3,8 +3,10 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 	"worklog/internal/config"
@@ -144,6 +146,129 @@ func TestUndoCommandFlow(t *testing.T) {
 	// Tasks file should be restored
 	if _, err := os.Stat(cfg.TasksFilePath()); os.IsNotExist(err) {
 		t.Errorf("tasks file not restored after undo")
+	}
+}
+
+func TestWeekIncludesOlderDoingAndCompletedInWindow(t *testing.T) {
+	cfg = &config.Config{VaultPath: t.TempDir()}
+	now := time.Now()
+	todayStr := now.Format("2006-01-02")
+	yesterday := now.AddDate(0, 0, -1)
+	yesterdayStr := yesterday.Format("2006-01-02")
+	old := now.AddDate(0, 0, -40)
+
+	if err := storage.AppendTask(cfg.TasksFilePath(), &model.Task{
+		Status:    model.StatusDoing,
+		CreatedAt: old,
+		Text:      "Old in-progress task",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	completedAt := yesterday
+	if err := storage.AppendTask(cfg.TasksFilePath(), &model.Task{
+		Status:      model.StatusDone,
+		CreatedAt:   old,
+		CompletedAt: &completedAt,
+		Text:        "Old task completed yesterday",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	oldWeekJSON := weekJSON
+	weekJSON = true
+	defer func() { weekJSON = oldWeekJSON }()
+
+	out := captureStdout(t, func() error {
+		return weekCmd.RunE(weekCmd, nil)
+	})
+	var days []DayOutput
+	if err := json.Unmarshal([]byte(out), &days); err != nil {
+		t.Fatalf("failed decoding week JSON: %v\n%s", err, out)
+	}
+
+	got := make(map[string]string)
+	for _, day := range days {
+		for _, task := range day.Tasks {
+			got[task.Text] = day.Date
+		}
+	}
+	if got["Old in-progress task"] != todayStr {
+		t.Errorf("older doing task date = %q, want today %q (all=%v)", got["Old in-progress task"], todayStr, got)
+	}
+	if got["Old task completed yesterday"] != yesterdayStr {
+		t.Errorf("completed task date = %q, want %q (all=%v)", got["Old task completed yesterday"], yesterdayStr, got)
+	}
+}
+
+func TestReadIncludesArchivedMonth(t *testing.T) {
+	cfg = &config.Config{VaultPath: t.TempDir()}
+	past := time.Date(2026, 10, 15, 10, 0, 0, 0, time.Local)
+	archivePath := filepath.Join(cfg.ArchiveDirPath(), "2026-10.md")
+	if err := os.MkdirAll(filepath.Dir(archivePath), 0755); err != nil {
+		t.Fatal(err)
+	}
+	entry := &model.Entry{Timestamp: past, Text: "Archived note"}
+	task := &model.Task{Status: model.StatusDone, CreatedAt: past, CompletedAt: &past, Text: "Archived task"}
+	if err := storage.WriteArchiveFile(archivePath, "2026-10", []*model.Task{task}, []*model.Entry{entry}); err != nil {
+		t.Fatal(err)
+	}
+
+	out := captureStdout(t, func() error {
+		return showDate(past, "", true)
+	})
+	var day DayOutput
+	if err := json.Unmarshal([]byte(out), &day); err != nil {
+		t.Fatalf("failed decoding day JSON: %v\n%s", err, out)
+	}
+	if len(day.Entries) != 1 || day.Entries[0].Text != "Archived note" {
+		t.Errorf("archived journal entry missing from day view: %+v", day.Entries)
+	}
+	if len(day.Tasks) != 1 || day.Tasks[0].Text != "Archived task" {
+		t.Errorf("archived task missing from day view: %+v", day.Tasks)
+	}
+
+	oldMonthJSON := monthJSON
+	monthJSON = true
+	defer func() { monthJSON = oldMonthJSON }()
+	out = captureStdout(t, func() error {
+		return monthCmd.RunE(monthCmd, []string{"2026-10"})
+	})
+	var days []DayOutput
+	if err := json.Unmarshal([]byte(out), &days); err != nil {
+		t.Fatalf("failed decoding month JSON: %v\n%s", err, out)
+	}
+	found := false
+	for _, d := range days {
+		if d.Date == "2026-10-15" && len(d.Entries) == 1 && len(d.Tasks) == 1 {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("archived month data not shown in month view: %+v", days)
+	}
+}
+
+func TestShowDateDoesNotDoubleCountJournalCheckbox(t *testing.T) {
+	cfg = &config.Config{VaultPath: t.TempDir()}
+	now := time.Now()
+	ts := now.Format("2006-01-02 15:04")
+	content := fmt.Sprintf("- [/] %s Journal checkbox task #backend\n- %s Normal journal note #backend\n", ts, ts)
+	if err := os.WriteFile(cfg.JournalFilePath(), []byte(content), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	out := captureStdout(t, func() error {
+		return showDate(now, "", true)
+	})
+	var day DayOutput
+	if err := json.Unmarshal([]byte(out), &day); err != nil {
+		t.Fatalf("failed decoding day JSON: %v\n%s", err, out)
+	}
+	if len(day.Entries) != 1 || day.Entries[0].Text != "Normal journal note" {
+		t.Errorf("checkbox line leaked into entries: %+v", day.Entries)
+	}
+	if len(day.Tasks) != 1 || !strings.Contains(day.Tasks[0].Text, "Journal checkbox task") {
+		t.Errorf("checkbox line missing from tasks: %+v", day.Tasks)
 	}
 }
 

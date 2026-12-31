@@ -9,6 +9,48 @@ import (
 	"worklog/internal/model"
 )
 
+func TestWriteArchiveDedupExactBlocks(t *testing.T) {
+	tempDir := t.TempDir()
+	archivePath := filepath.Join(tempDir, "archive", "2026-10.md")
+	if err := os.MkdirAll(filepath.Dir(archivePath), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	ts := time.Date(2026, 10, 5, 10, 0, 0, 0, time.Local)
+	longEntry := &model.Entry{Timestamp: ts, Text: "Fix auth bug", Tags: []string{"#backend"}}
+	shortEntry := &model.Entry{Timestamp: ts, Text: "Fix auth"}
+
+	if err := WriteArchiveFile(archivePath, "2026-10", nil, []*model.Entry{longEntry}); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteArchiveFile(archivePath, "2026-10", nil, []*model.Entry{shortEntry}); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteArchiveFile(archivePath, "2026-10", nil, []*model.Entry{longEntry}); err != nil {
+		t.Fatal(err)
+	}
+
+	data, err := os.ReadFile(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := string(data)
+	longLine := strings.TrimSpace(longEntry.Markdown())
+	shortLine := strings.TrimSpace(shortEntry.Markdown())
+	if strings.Count(content, longLine) != 1 {
+		t.Errorf("expected long entry exactly once, got %d in %q", strings.Count(content, longLine), content)
+	}
+	foundShort := false
+	for _, line := range strings.Split(content, "\n") {
+		if line == shortLine {
+			foundShort = true
+		}
+	}
+	if !foundShort {
+		t.Errorf("prefix-colliding short entry was dropped: %q", content)
+	}
+}
+
 func TestArchiveAndConsolidation(t *testing.T) {
 	tempDir := t.TempDir()
 	journalFile := filepath.Join(tempDir, JournalFileName)

@@ -219,8 +219,6 @@ Examples:
 		fmt.Printf("  Tasks File:      %s\n", cfg.TasksFilePath())
 		fmt.Printf("  Journal File:    %s\n", cfg.JournalFilePath())
 		fmt.Printf("  Editor:          %s\n", cfg.GetEditor())
-		fmt.Printf("  Date Format:     %s\n", cfg.DateFormat)
-		fmt.Printf("  Time Format:     %s\n", cfg.TimeFormat)
 		fmt.Printf("  Auto Archive:    %t\n", cfg.IsAutoArchiveEnabled())
 		fmt.Printf("  Archive Dir:     %s\n", cfg.ArchiveDirPath())
 		if cfg.ConfigPath != "" {
